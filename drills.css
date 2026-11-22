@@ -276,3 +276,7 @@ pre.code, .codebox { font-family: var(--mono); font-size: var(--codefs); line-he
 #explainBox code { font-size: 13px; }
 .line { position: relative; }
 .line .exq { margin-right: 4px; }
+
+.guide-kind { font-size: 10px; text-transform: uppercase; letter-spacing: .5px; color: var(--muted); border: 1px solid var(--border); border-radius: 999px; padding: 1px 7px; font-weight: 600; }
+.guide-links { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0; }
+.guide-links .chip { font: inherit; font-size: 13px; padding: 6px 10px; border: 1px solid var(--border); background: var(--card, transparent); color: inherit; border-radius: 999px; }

@@ -623,11 +623,43 @@ function renderCardsTab() {
 }
 
 // ------------------------------------------------------------------ More
+
+function renderGuide() {
+  setBar({ title: "Reading guide", back: () => go("#/more") }); setTab("more");
+  const G = D.companion;
+  if (!G) {
+    view(`<div class="card"><h3>Reading guide</h3><div class="muted small">The companion guide did not load. Reload the app (or rebuild) and try again.</div></div>`);
+    return;
+  }
+  const kinds = { core: "Core overlap", gap: "In Module 11", later: "Useful later", tangent: "Side reading" };
+  const chs = (G.chapters || []).map(ch => {
+    const lessons = (ch.lessons || []).map(id => `<button class="chip" data-lid="${esc(id)}">${esc(id)}</button>`).join("");
+    const drills = (ch.drills || []).length ? `<div class="muted small">Drills: ${ch.drills.map(esc).join(", ")}</div>` : "";
+    const muscle = (ch.muscle || []).length ? `<div class="muted small">Muscle Memory: ${ch.muscle.map(esc).join(", ")}</div>` : "";
+    const empty = !(ch.lessons && ch.lessons.length) ? `<div class="muted small">No PyLearn lesson for this chapter.</div>` : "";
+    return `<div class="card"><h3>Ch. ${ch.ch}: ${esc(ch.title)} <span class="guide-kind">${esc(kinds[ch.kind] || ch.kind || "")}</span></h3>
+      <div class="muted small" style="margin:6px 0 8px">${esc(ch.about || "")}</div>
+      <div class="guide-links">${lessons}</div>${drills}${muscle}${empty}</div>`;
+  }).join("");
+  view(`
+    <div class="card"><h3>${esc(G.title || "Reading guide")}</h3>
+      <div class="muted small"><b>${esc(G.book)}</b>${G.author ? " by " + esc(G.author) : ""}. References are by chapter (page numbers vary by format).</div>
+      <div class="muted small" style="margin-top:8px">${esc(G.intro || "")}</div>
+      <div class="muted small" style="margin-top:8px">${esc(G.how_to_use || "")}</div>
+    </div>
+    ${chs}
+  `);
+  for (const b of document.querySelectorAll("[data-lid]")) {
+    b.onclick = () => go("#/lesson/" + b.dataset.lid);
+  }
+}
+
 function renderMore() {
   setBar({ title: "More" }); setTab("more");
   const cp = codingProgress();
   view(`
     <button class="list-btn card" id="moreRanks" style="width:100%;padding:12px 16px;border:1px solid var(--border)"><span class="grow"><b>🏆 Ranks</b><div class="muted small">All ${PyGame.RANKS.length} ranks and how to earn XP</div></span><span class="chev">›</span></button>
+    <button class="list-btn card" id="moreGuide" style="width:100%;padding:12px 16px;border:1px solid var(--border);margin-top:8px"><span class="grow"><b>📖 Reading guide</b><div class="muted small">Python Crash Course, 3rd Edition → PyLearn lessons and drills</div></span><span class="chev">›</span></button>
     <div class="card"><h3>Daily goal</h3><div class="muted small" style="margin-bottom:10px">How many drills and cards to answer each day to keep your streak.</div>
       <div class="seg">${[5, 10, 15, 20].map(g => `<button data-goal="${g}" class="${ST.goal === g ? "on" : ""}">${g}</button>`).join("")}</div></div>
     <div class="card"><h3>⌨️ Coding lessons</h3><div class="muted small">The original lessons where you write and run real Python. ${cp.completed.length} of ${D.lessons.length} complete.</div>
@@ -645,6 +677,7 @@ function renderMore() {
   for (const b of document.querySelectorAll("[data-goal]")) b.onclick = () => { ST.goal = +b.dataset.goal; saveState(); renderMore(); };
   $("exportBtn").onclick = exportAll;
   $("moreRanks").onclick = () => go("#/ranks");
+  const mg = $("moreGuide"); if (mg) mg.onclick = () => go("#/guide");
   $("importBtn").onclick = () => $("importFile").click();
   $("resetDrills").onclick = () => {
     if (!confirm("Erase drill, flashcard and streak progress on this device? Coding lessons are kept.\n\n(Tip: Export first to keep a backup.)" + (PySync.connected() ? "\n\nSync is on: the next sync brings your synced progress back. To really start over, Disconnect sync first." : ""))) return;
@@ -1033,6 +1066,7 @@ function route() {
     case "more": return renderMore();
     case "ranks": return renderRanks();
     case "muscle": return renderMuscle();
+    case "guide": return renderGuide();
     default: return renderToday();
   }
 }
@@ -1056,9 +1090,13 @@ if ("serviceWorker" in navigator && (location.protocol === "https:" || ["localho
 // ------------------------------------------------------------------ start
 (async function init() {
   try {
-    const [lr, dr] = await Promise.all([fetch("data/lessons.json"), fetch("data/drills.json")]);
+    const [lr, dr, cr] = await Promise.all([
+      fetch("data/lessons.json"), fetch("data/drills.json"),
+      fetch("data/companion.json").catch(() => null)
+    ]);
     if (!lr.ok || !dr.ok) throw new Error("HTTP " + (lr.ok ? dr.status : lr.status));
     const ld = await lr.json(), dd = await dr.json();
+    D.companion = cr && cr.ok ? await cr.json() : null;
     D.modules = ld.modules; D.lessons = ld.lessons; D.bank = dd.lessons;
     D.lessons.forEach((l, i) => { D.byId[l.id] = l; D.idx[l.id] = i; });
     for (const [lid, L] of Object.entries(D.bank)) for (const it of L.drills.concat(L.cards, L.walk || [])) { D.items[it.id] = it; D.lessonOf[it.id] = lid; }

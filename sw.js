@@ -2,7 +2,7 @@
 // The drills app (small) is precached on install so it works offline right away.
 // Pyodide (about 14 MB, only needed for coding lessons) is cached the first time a
 // coding lesson loads it, in its own cache that survives app updates.
-const VERSION = "5c1d6788e65e";
+const VERSION = "ffe2cf9591bc";
 const CORE = "pylearn-core-" + VERSION;
 const PYO = "pylearn-pyodide-314.0.8";
 const CORE_ASSETS = [
@@ -11,6 +11,7 @@ const CORE_ASSETS = [
  "app.js",
  "careful.js",
  "code.html",
+ "data/companion.json",
  "data/drills.json",
  "data/lessons.json",
  "data/meta.json",
