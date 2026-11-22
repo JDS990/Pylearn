@@ -7,8 +7,8 @@
 const DRILL_KEY = "pylearn.drills.v1";
 const PROG_KEY = "pylearn.progress.v1";
 const INTERVALS = [0, 1, 3, 7, 14, 30];        // Leitner boxes 0..5 -> days until the next review
-const TYPE_NAME = { predict: "Predict the output", order: "Put the lines in order", fill: "Fill the blank", bug: "Spot the bug", card: "Flashcard" };
-const TYPE_ICON = { predict: "🔮", order: "🧩", fill: "✏️", bug: "🐞", card: "🃏" };
+const TYPE_NAME = { predict: "Predict the output", order: "Put the lines in order", fill: "Fill the blank", bug: "Spot the bug", card: "Flashcard", meaning: "Say it in English" };
+const TYPE_ICON = { predict: "🔮", order: "🧩", fill: "✏️", bug: "🐞", card: "🃏", meaning: "🗣️" };
 const PRAISE = ["Correct!", "Nice!", "Exactly right!", "You got it!", "Spot on!"];
 const $ = (id) => document.getElementById(id);
 const D = { modules: [], lessons: [], byId: {}, idx: {}, bank: {}, items: {}, lessonOf: {}, mm: [], mmById: {}, topicOf: {} };
@@ -135,13 +135,36 @@ function hereId() {
   const firstTodo = D.lessons.find(l => !cp.completed.includes(l.id));
   return (firstTodo || D.lessons[0]).id;
 }
-function frontier() {
-  let f = D.idx[hereId()];
-  for (const id of codingProgress().completed) f = Math.max(f, D.idx[id]);
-  for (const id of Object.keys(ST.items)) { const l = D.lessonOf[id]; if (l) f = Math.max(f, D.idx[l]); }
-  return f;
+function isEarlyModule(id) {
+  const l = D.byId[id]; if (!l) return false;
+  const m = D.modules.find(x => x.id === l.module);
+  return !!(m && m.unlock_after);
 }
-function unlocked() { return D.lessons.slice(0, frontier() + 1).map(l => l.id); }
+function frontier() {
+  // Early-access modules (e.g. Reading Code after 2.x) live at the end of the
+  // list, so practicing them must not pull the linear frontier past modules 3–11.
+  let f = -1;
+  const bump = (id) => { if (id && D.idx[id] !== undefined && !isEarlyModule(id)) f = Math.max(f, D.idx[id]); };
+  bump(hereId());
+  for (const id of codingProgress().completed) bump(id);
+  for (const id of Object.keys(ST.items)) bump(D.lessonOf[id]);
+  return Math.max(f, 0);
+}
+function moduleOpen(m) {
+  if (!m.unlock_after) return false;
+  const i = D.idx[m.unlock_after];
+  if (i === undefined) return false;
+  return codingProgress().completed.includes(m.unlock_after) || i <= frontier() || lessonStats(m.unlock_after).seen > 0;
+}
+function unlocked() {
+  const ids = D.lessons.slice(0, frontier() + 1).map(l => l.id);
+  const have = new Set(ids);
+  for (const m of D.modules) {
+    if (!moduleOpen(m)) continue;
+    for (const id of m.lessons) if (!have.has(id)) { ids.push(id); have.add(id); }
+  }
+  return ids;
+}
 function mastery(lid) {
   const items = lessonItems(lid);
   if (!items.length) return 0;
@@ -167,7 +190,7 @@ function dueCards() {
 // lesson ("after") is reached: done on the coding page, drilled, or a later lesson reached.
 function topicItems(tid) { const T = D.mmById[tid]; return T ? T.drills.concat(T.cards) : []; }
 function topicReached(t) {
-  if (ST.mmAll) return true;
+  if (ST.mmAll || t.open) return true;
   const i = D.idx[t.after];
   if (i === undefined) return false;
   return codingProgress().completed.includes(t.after) || i < frontier() || lessonStats(t.after).seen > 0;
@@ -261,6 +284,21 @@ function buildDaily(n = ST.goal) {
   const mmWant = mmPool.length ? Math.max(1, Math.round(n * MM_SHARE)) : 0;
   let mmHave = picked.filter(id => D.topicOf[id]).length;
   for (const it of buildMuscle(mmWant * 2).map(id => D.items[id])) { if (mmHave >= mmWant) break; const k = picked.length; add(it); if (picked.length > k) mmHave++; }
+  // 3b. review-weighted topics and early modules (e.g. Reading Code): keep a few in daily once unlocked
+  const reviewPool = all.filter(it => {
+    const lid = D.lessonOf[it.id], tid = D.topicOf[it.id];
+    const m = lid && D.modules.find(x => x.lessons.includes(lid));
+    const T = tid && D.mmById[tid];
+    return (m && m.review) || (T && T.review);
+  });
+  const reviewWant = reviewPool.length ? Math.max(2, Math.round(n * 0.25)) : 0;
+  let reviewHave = picked.filter(id => reviewPool.some(it => it.id === id)).length;
+  const reviewOrder = [
+    ...reviewPool.filter(it => rec(it.id) && rec(it.id).due <= t),
+    ...reviewPool.filter(it => !rec(it.id)),
+    ...reviewPool.filter(it => rec(it.id) && rec(it.id).due > t),
+  ];
+  for (const it of reviewOrder) { if (reviewHave >= reviewWant) break; const k = picked.length; add(it); if (picked.length > k) reviewHave++; }
   // 4. new material from where he is, then from recent lessons going back
   const hi = unl.indexOf(here) >= 0 ? unl.indexOf(here) : unl.length - 1;
   const order = [here, ...unl.slice(0, hi).reverse(), ...unl.slice(hi + 1)];
@@ -537,6 +575,11 @@ function renderLearn() {
         ${cp.completed.includes(id) ? '<span class="done" title="Coding lesson complete">✓</span>' : ""}</button>`;
     }
     h += "</div></div>";
+    const recs = D.modules.filter(x => x.suggest_after === m.id);
+    for (const rec of recs) {
+      h += `<button class="les guide-suggest" data-id="${esc(rec.lessons[0])}"><span class="id">💡</span><span class="t">After ${esc(m.id)}.x — Module ${esc(rec.id)} · ${esc(rec.title)}
+        <div class="muted small">Say a line in English, track what's in each box, and thing.action(what).</div></span></button>`;
+    }
   }
   view(h);
   for (const el of document.querySelectorAll(".mod-head")) el.onclick = () => el.parentElement.classList.toggle("open");
@@ -766,7 +809,7 @@ function renderSession() {
   if (it.lead) head += `<div class="lead" id="lead"><span class="lead-n">${S.kind === "walk" ? `${S.i + 1} / ${S.queue.length}` : ""}</span>${inline(it.lead)}</div>`;
   if (breathe) head += '<div class="readnote breathe" id="readNote">🌬️ <b>Take a breath.</b> Two misses in a row: read this one line by line before you tap.</div>';
   else if (retry) head += '<div class="readnote" id="readNote">👀 <b>Second look.</b> You missed this earlier: read every line slowly before answering.</div>';
-  ({ predict: drawPredict, fill: drawFill, bug: drawBug, order: drawOrder, card: drawCard })[it.type](it, head);
+  ({ predict: drawPredict, fill: drawFill, bug: drawBug, order: drawOrder, card: drawCard, meaning: drawMeaning })[it.type](it, head);
   if ((retry || breathe) && it.type !== "card") readFirst(breathe ? 2 * READ_MS : READ_MS);
   if (breathe) S.missRun = 0;
 }
@@ -780,7 +823,7 @@ function shownChoices(it) { return shuffle([it.answer, ...it.wrong]); }
 function feedback(ok, it, extra = "") {
   const fb = document.createElement("div");
   fb.className = "fb " + (ok ? "ok" : "bad");
-  const reread = ok ? "" : `<p class="reread">👀 <b>Read it again:</b> ${it.type === "card" ? "say the answer out loud once" : "go back over the code line by line and find where it differs from what you expected"}.${SESSION && !(it.id in SESSION.first) ? " It will come back at the end of this round." : ""}</p>`;
+  const reread = ok ? "" : `<p class="reread">👀 <b>Read it again:</b> ${it.type === "card" ? "say the answer out loud once" : it.type === "meaning" ? "say the line in English once, then compare it with each choice" : "go back over the code line by line and find where it differs from what you expected"}.${SESSION && !(it.id in SESSION.first) ? " It will come back at the end of this round." : ""}</p>`;
   fb.innerHTML = `<h4>${ok ? "✅ " + PRAISE[Math.floor(Math.random() * PRAISE.length)] : "❌ Not quite"}</h4>${extra}<p>${inline(it.why)}</p>${reread}`;
   $("view").appendChild(fb);
   setTimeout(() => fb.scrollIntoView({ block: "nearest", behavior: "smooth" }), 60);
@@ -842,6 +885,23 @@ function drawPredict(it, head) {
   const ch = shownChoices(it);
   view(`${head}<pre class="code explines">${explainRows(it.code)}</pre><div class="q">What does this print?</div>
     <div class="choices">${ch.map((c, k) => `<button class="choice" data-k="${k}" ${c === it.answer ? 'data-ok="1"' : ""}>${outText(c)}</button>`).join("")}</div>`);
+  bindExplain(it.code);
+  act('<button class="btn" disabled>Tap an answer</button>');
+  for (const b of document.querySelectorAll(".choice")) b.onclick = () => {
+    if (SESSION.answered) return;
+    const ok = b.dataset.ok === "1";
+    for (const x of document.querySelectorAll(".choice")) { x.disabled = true; if (x.dataset.ok === "1") x.classList.add("right"); else if (x !== b) x.classList.add("dim"); }
+    if (!ok) b.classList.add("wrong");
+    haptic(ok, ok ? b : b);
+    feedback(ok, it);
+    record(it, ok);
+  };
+}
+
+function drawMeaning(it, head) {
+  const ch = shownChoices(it);
+  view(`${head}<pre class="code explines">${explainRows(it.code)}</pre><div class="q">${esc(it.ask || "What does this line mean?")}</div>
+    <div class="choices">${ch.map((c, k) => `<button class="choice" data-k="${k}" ${c === it.answer ? 'data-ok="1"' : ""}>${esc(c)}</button>`).join("")}</div>`);
   bindExplain(it.code);
   act('<button class="btn" disabled>Tap an answer</button>');
   for (const b of document.querySelectorAll(".choice")) b.onclick = () => {
