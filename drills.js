@@ -138,7 +138,7 @@ function hereId() {
 function isEarlyModule(id) {
   const l = D.byId[id]; if (!l) return false;
   const m = D.modules.find(x => x.id === l.module);
-  return !!(m && m.unlock_after);
+  return !!(m && (m.unlock_after || m.open));
 }
 function frontier() {
   // Early-access modules (e.g. Reading Code after 2.x) live at the end of the
@@ -151,6 +151,7 @@ function frontier() {
   return Math.max(f, 0);
 }
 function moduleOpen(m) {
+  if (m.open) return true;   // always-open tracks (e.g. Core Concepts): no gate
   if (!m.unlock_after) return false;
   const i = D.idx[m.unlock_after];
   if (i === undefined) return false;
@@ -284,6 +285,14 @@ function buildDaily(n = ST.goal) {
   const mmWant = mmPool.length ? Math.max(1, Math.round(n * MM_SHARE)) : 0;
   let mmHave = picked.filter(id => D.topicOf[id]).length;
   for (const it of buildMuscle(mmWant * 2).map(id => D.items[id])) { if (mmHave >= mmWant) break; const k = picked.length; add(it); if (picked.length > k) mmHave++; }
+  // round-robin unseen review items across modules/topics so one set (e.g. Reading Code) cannot crowd out another (Core Concepts)
+  const spread = (arr) => {
+    const g = new Map();
+    for (const it of arr) { const k = D.lessonOf[it.id] ? "m" + D.lessonOf[it.id].split(".")[0] : "t" + D.topicOf[it.id]; if (!g.has(k)) g.set(k, []); g.get(k).push(it); }
+    const lists = [...g.values()], out = [];
+    for (let i = 0; lists.some(l => i < l.length); i++) for (const l of lists) if (i < l.length) out.push(l[i]);
+    return out;
+  };
   // 3b. review-weighted topics and early modules (e.g. Reading Code): keep a few in daily once unlocked
   const reviewPool = all.filter(it => {
     const lid = D.lessonOf[it.id], tid = D.topicOf[it.id];
@@ -295,10 +304,17 @@ function buildDaily(n = ST.goal) {
   let reviewHave = picked.filter(id => reviewPool.some(it => it.id === id)).length;
   const reviewOrder = [
     ...reviewPool.filter(it => rec(it.id) && rec(it.id).due <= t),
-    ...reviewPool.filter(it => !rec(it.id)),
+    ...spread(reviewPool.filter(it => !rec(it.id))),
     ...reviewPool.filter(it => rec(it.id) && rec(it.id).due > t),
   ];
   for (const it of reviewOrder) { if (reviewHave >= reviewWant) break; const k = picked.length; add(it); if (picked.length > k) reviewHave++; }
+  // 3c. always-open tracks (Core Concepts): make sure a couple of its items show up daily too
+  for (const om of D.modules.filter(x => x.open && x.review)) {
+    const pool = all.filter(it => (D.lessonOf[it.id] || "").split(".")[0] === om.id);
+    let have = picked.filter(id => (D.lessonOf[id] || "").split(".")[0] === om.id).length;
+    const order = [...pool.filter(it => rec(it.id) && rec(it.id).due <= t), ...spread(pool.filter(it => !rec(it.id)))];
+    for (const it of order) { if (have >= 2) break; const k = picked.length; add(it); if (picked.length > k) have++; }
+  }
   // 4. new material from where he is, then from recent lessons going back
   const hi = unl.indexOf(here) >= 0 ? unl.indexOf(here) : unl.length - 1;
   const order = [here, ...unl.slice(0, hi).reverse(), ...unl.slice(hi + 1)];
@@ -562,6 +578,10 @@ function renderLearn() {
   setBar({ title: "Lessons" }); setTab("learn");
   const here = hereId(), cp = codingProgress();
   let h = '<p class="muted small" style="margin:0 2px 12px">Open any lesson. Tap one to see its key ideas and practice it.</p>' + mmCard();
+  for (const tm of D.modules.filter(x => x.tip === "top")) {
+    h += `<button class="les guide-suggest top-tip" data-id="${esc(tm.lessons[0])}"><span class="id">🌱</span><span class="t">New to Python? Start with Module ${esc(tm.id)} · ${esc(tm.title)}
+      <div class="muted small">${tm.lessons.length} tiny lessons, one idea each. Open any time.</div></span></button>`;
+  }
   for (const m of D.modules) {
     const isHere = m.lessons.includes(here);
     const mm = m.lessons.reduce((a, id) => a + mastery(id), 0) / m.lessons.length;
